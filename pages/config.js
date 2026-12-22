@@ -1,4 +1,4 @@
 window.PT_CONFIG = {
   SUPABASE_URL: "https://ВАШ-ПРОЕКТ.supabase.co",
-  ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...."   // Settings → API → anon public
+  ANON_KEY: "sb_publishable_6VOwPGpi8peK4SlF4ofn0g_AK7Uowqu"   // Settings → API → anon public
 };
