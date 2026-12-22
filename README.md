@@ -1,2 +1,4 @@
 # DCK-Ltd.github.io
-Github pages version
+Parser_tarser V.1.0
+
+Ссылка -> https://dck-ltd.github.io/
