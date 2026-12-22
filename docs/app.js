@@ -87,7 +87,7 @@
       ev.preventDefault();
       var btn = $('button', this); btn.disabled = true;
       api('api_login', { p_username: $('#lg').value, p_password: $('#pw').value }).then(function (r) {
-        if (r && r.ok) { S.token = r.token; S.user = r.user; ls('pt_token', r.token); renderShell(); }
+        if (r && r.ok) { S.token = r.token; S.user = r.user; S.tab = 'search'; S.job = null; ls('pt_token', r.token); renderShell(); }
         else { $('#loginMsg').textContent = (r && r.error) || 'Ошибка входа'; btn.disabled = false; }
       }).catch(function (e) { $('#loginMsg').textContent = e.message; btn.disabled = false; });
     });
@@ -96,6 +96,7 @@
   /* ---------- каркас ---------- */
   function renderShell() {
     var admin = S.user.role === 'admin';
+    if (!admin && S.tab === 'admin') S.tab = 'search';
     $('#app').innerHTML =
       '<div class="page"><div class="header">' +
       '<div class="brand">' + logo() + '<div><div class="t">Parser Tarser</div><div class="s">Яндекс Книги · каталог АСТ</div></div></div>' +
@@ -108,7 +109,7 @@
       '<button class="btn sm" id="logoutBtn">Выйти</button></div></div>' +
       '<div class="tabs" id="tabs"><button class="tab" data-tab="search">🔎 Поиск</button><button class="tab" data-tab="jobs">🗂 Мои задачи</button>' +
       (admin ? '<button class="tab" data-tab="admin">⚙ Админ</button>' : '') + '</div>' +
-      '<div id="tab-search"></div><div id="tab-jobs" hidden></div><div id="tab-admin" hidden></div></div>';
+      '<div id="tab-search"></div><div id="tab-jobs" hidden></div>' + (admin ? '<div id="tab-admin" hidden></div>' : '') + '</div>';
     $('#themeSw').checked = document.documentElement.getAttribute('data-theme') === 'light';
     $('#themeSw').addEventListener('change', function () { setTheme(this.checked ? 'light' : 'dark'); });
     $('#logoutBtn').addEventListener('click', function () { logout(); });
