@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parser Tarser — проверка связи</title>
+<style>
+body{font:15px/1.5 -apple-system,"Segoe UI",Arial,sans-serif;max-width:820px;margin:30px auto;padding:0 18px;background:#14171d;color:#eceff4}
+h1{font-size:1.4rem} .row{display:flex;gap:10px;margin:10px 0;flex-wrap:wrap}
+input{background:#161a21;color:#eceff4;border:1px solid #2f3745;border-radius:8px;padding:8px 10px;font:inherit}
+button{background:#E8590C;color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.sec{background:#252b36;border:1px solid #2f3745}
+table{border-collapse:collapse;width:100%;margin-top:14px} td{padding:8px 10px;border-bottom:1px solid #2f3745;vertical-align:top}
+.ok{color:#3fb950}.bad{color:#f85149}.wait{color:#d29922} .m{color:#9aa4b5;font-size:.85rem}
+pre{background:#161a21;border:1px solid #2f3745;border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-word}
+</style>
+</head>
+<body>
+<h1>Проверка связи с сервисом</h1>
+<p class="m">Нажмите «Проверить». Если что-то не работает, нажмите «Скопировать отчёт» и пришлите его администратору.
+Пароль в отчёт не попадает.</p>
+<div class="row"><input id="lg" placeholder="логин (необязательно)"><input id="pw" type="password" placeholder="пароль (необязательно)">
+<button id="go">Проверить</button><button class="sec" id="copy">Скопировать отчёт</button></div>
+<table id="res"></table>
+<pre id="rep" hidden></pre>
+<script src="config.js"></script>
+<script>
+(function(){
+  var CFG=window.PT_CONFIG||{}, res=document.getElementById('res'), lines=[];
+  function row(name,state,detail){
+    var cls=state==='ok'?'ok':state==='bad'?'bad':'wait', mark=state==='ok'?'✓':state==='bad'?'✗':'…';
+    var tr=document.createElement('tr'); tr.innerHTML='<td class="'+cls+'">'+mark+'</td><td><b></b><div class="m"></div></td>';
+    tr.querySelector('b').textContent=name; tr.querySelector('.m').textContent=detail||''; res.appendChild(tr);
+    lines.push((state==='ok'?'[OK] ':state==='bad'?'[ОШИБКА] ':'[..] ')+name+(detail?' — '+detail:''));
+  }
+  function timed(url,opts,ms){
+    var ctl=new AbortController(), t=setTimeout(function(){ctl.abort();},ms||10000);
+    opts=opts||{}; opts.signal=ctl.signal;
+    return fetch(url,opts).then(function(r){clearTimeout(t);return r.text().then(function(x){return {status:r.status,text:x};});},
+      function(e){clearTimeout(t);throw e;});
+  }
+  function rpc(name,body){
+    return timed(CFG.SUPABASE_URL+'/rest/v1/rpc/'+name,{method:'POST',headers:{'apikey':CFG.ANON_KEY,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  }
+  async function run(){
+    res.innerHTML=''; lines=[];
+    row('Страница и скрипты загрузились','ok',navigator.userAgent);
+    var cfgOk=CFG.SUPABASE_URL&&CFG.ANON_KEY&&CFG.SUPABASE_URL.indexOf('ВАШ')<0;
+    row('Файл config.js заполнен',cfgOk?'ok':'bad',cfgOk?CFG.SUPABASE_URL+' · ключ '+String(CFG.ANON_KEY).slice(0,14)+'…':'не заполнены SUPABASE_URL / ANON_KEY');
+    if(!cfgOk) return;
+    try{ var r=await timed(CFG.SUPABASE_URL+'/rest/v1/',{headers:{'apikey':CFG.ANON_KEY}});
+      row('Сервер базы данных доступен из этой сети',(r.status<500)?'ok':'bad','HTTP '+r.status);
+    }catch(e){ row('Сервер базы данных доступен из этой сети','bad','нет связи ('+e.name+': '+e.message+'). Скорее всего, адрес заблокирован сетью или прокси.'); return; }
+    try{ var r2=await rpc('api_status',{p_token:'x'.repeat(30)});
+      var ok2=r2.status===200&&r2.text.indexOf('auth')>=0;
+      row('Функции API установлены (pages_patch.sql выполнен)',ok2?'ok':'bad','HTTP '+r2.status+' · '+r2.text.slice(0,160));
+    }catch(e){ row('Функции API установлены','bad',e.name+': '+e.message); }
+    var lg=document.getElementById('lg').value.trim(), pw=document.getElementById('pw').value;
+    if(lg&&pw){
+      try{ var r3=await rpc('api_login',{p_username:lg,p_password:pw}); var j=null; try{j=JSON.parse(r3.text);}catch(x){}
+        if(j&&j.ok){ row('Вход выполнен','ok','роль: '+(j.user&&j.user.role)); rpc('api_logout',{p_token:j.token}); }
+        else row('Вход не выполнен','bad',(j&&j.error)||('HTTP '+r3.status+' '+r3.text.slice(0,160)));
+      }catch(e){ row('Вход','bad',e.name+': '+e.message); }
+    } else row('Проверка входа','wait','введите логин и пароль, если нужно проверить и вход');
+  }
+  document.getElementById('go').onclick=run;
+  document.getElementById('copy').onclick=function(){
+    var rep=document.getElementById('rep'); rep.textContent=lines.join('\n'); rep.hidden=false;
+    if(navigator.clipboard) navigator.clipboard.writeText(rep.textContent).catch(function(){});
+  };
+})();
+</script>
+</body>
+</html>
