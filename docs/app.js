@@ -47,17 +47,33 @@
   function statusChip(st) { return '<span class="status ' + esc(st) + '">' + esc(STATUS_RU[st] || st) + '</span>'; }
 
   /* ---------- API ---------- */
+  var NO_RETRY = { api_create_job: 1, api_admin_user_add: 1 };   // не повторяем то, что создаёт записи
+  function fetchT(url, opts, ms) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, ms || 25000) : null;
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(url, opts).then(function (r) { clearTimeout(t); return r; }, function (e) { clearTimeout(t); throw e; });
+  }
   function api(name, params) {
     var body = JSON.stringify(Object.assign({}, S.token && !(params && 'p_token' in params) && name !== 'api_login' ? { p_token: S.token } : {}, params || {}));
-    return fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/' + name, {
-      method: 'POST', headers: { 'apikey': CFG.ANON_KEY, 'Content-Type': 'application/json' }, body: body
-    }).then(function (r) {
-      return r.text().then(function (t) {
-        var j = null; try { j = JSON.parse(t); } catch (e) { /* не JSON */ }
-        if (!r.ok) throw new Error((j && (j.message || j.hint || j.error)) || ('HTTP ' + r.status));
-        return j;
+    var attempts = NO_RETRY[name] ? 1 : 3;
+    function once(n) {
+      return fetchT(CFG.SUPABASE_URL + '/rest/v1/rpc/' + name, {
+        method: 'POST', headers: { 'apikey': CFG.ANON_KEY, 'Content-Type': 'application/json' }, body: body
+      }).then(function (r) {
+        return r.text().then(function (t) {
+          var j = null; try { j = JSON.parse(t); } catch (e) { /* не JSON */ }
+          if (!r.ok) { var err = new Error((j && (j.message || j.hint || j.error)) || ('HTTP ' + r.status)); err.http = true; throw err; }
+          return j;
+        });
+      }).catch(function (e) {
+        if (e.http) throw e;                                   // ответ сервера — не повторяем
+        if (n < attempts) return new Promise(function (res) { setTimeout(res, 700 * n); }).then(function () { return once(n + 1); });
+        e.message = 'Нет связи с сервером (' + (e.name === 'AbortError' ? 'таймаут' : (e.message || 'ошибка сети')) + ')';
+        throw e;
       });
-    }).then(function (j) {
+    }
+    return once(1).then(function (j) {
       if (j && j.ok === false && j.error === 'auth') { logout(true); throw new Error('Сессия истекла, войдите снова.'); }
       return j;
     });
@@ -132,7 +148,7 @@
     api('api_status').then(function (r) {
       var el = $('#wchip'); if (!el || !r || !r.ok) return;
       var w = r.worker || {};
-      if (w.online) el.innerHTML = '<span class="dot ok"></span>воркер онлайн' + (w.info ? ' · ' + esc(w.info) : '');
+      if (w.online) el.innerHTML = '<span class="dot ok"></span>воркер онлайн' + (w.info ? ' · ' + esc(String(w.info).replace(/задача ([0-9a-f]{8})[0-9a-f-]*:/i, 'задача $1…:')) : '');
       else {
         var ago = w.age != null && w.age >= 60 ? ' · был ' + Math.floor(w.age / 60) + ' мин назад' : '';
         el.innerHTML = '<span class="dot bad"></span>воркер не в сети' + ago;
@@ -257,7 +273,11 @@
         var job = r.job; drawJob(slot, job, scope);
         if (ACTIVE[job.status]) setTimeout(tick, document.hidden ? 8000 : 4000);
         else loadResult(slot, job, scope);
-      }).catch(function (e) { if (seq === S.pollSeq) { fail(e); setTimeout(tick, 8000); } });
+      }).catch(function (e) {
+        if (seq !== S.pollSeq) return;
+        if (!slot.querySelector('[data-net]')) slot.insertAdjacentHTML('afterbegin', '<div class="alert warn" data-net>Нет связи с сервером — повторяю попытку… <span class="muted small">' + esc(e.message || '') + '</span></div>');
+        setTimeout(tick, 5000);
+      });
     })();
   }
   function drawJob(slot, job, scope) {
@@ -340,7 +360,11 @@
           S.job = r2.job_id; switchTab('search'); drawSearchLayout(); showJob($('#job-slot'), r2.job_id, 's');
         }).catch(fail);
       });
-    }).catch(fail);
+    }).catch(function (e) {
+      out.innerHTML = '<div class="card"><div class="alert err">Не удалось загрузить результат: ' + esc(e.message || '') +
+        ' <button class="btn sm" data-retry>Повторить</button></div></div>';
+      $('[data-retry]', out).addEventListener('click', function () { out.innerHTML = '<div class="card"><div class="muted">Загрузка…</div></div>'; loadResult(slot, job, scope); });
+    });
   }
   function downloadXlsx(jobId, btn) {
     btn.disabled = true;
@@ -357,7 +381,7 @@
 
   /* ---------- мои задачи ---------- */
   function renderJobsTab() {
-    $('#tab-jobs').innerHTML = '<div class="cols2e" style="grid-template-columns:1fr 1.6fr"><div><h4>Мои задачи</h4><div class="joblist" id="jobList"><div class="muted">Загрузка…</div></div></div><div id="job-slot-j"><div class="empty"><div class="big">👈</div>Выберите задачу слева.</div></div></div>';
+    $('#tab-jobs').innerHTML = '<div class="cols2e" style="grid-template-columns:minmax(250px,1fr) minmax(0,2.6fr)"><div><h4>Мои задачи</h4><div class="joblist" id="jobList"><div class="muted">Загрузка…</div></div></div><div id="job-slot-j"><div class="empty"><div class="big">👈</div>Выберите задачу слева.</div></div></div>';
   }
   function loadJobsList() {
     api('api_jobs', { p_scope: 'mine' }).then(function (r) {
@@ -371,7 +395,7 @@
       $$('[data-open]', el).forEach(function (b) {
         b.addEventListener('click', function () { S.openJob = b.getAttribute('data-open'); loadJobsList(); showJob($('#job-slot-j'), S.openJob, 'j'); });
       });
-    }).catch(fail);
+    }).catch(function (e) { var el = $('#jobList'); if (el) el.innerHTML = '<div class="alert err">Не удалось загрузить список: ' + esc(e.message || '') + '</div>'; });
   }
 
   /* ---------- админ ---------- */
@@ -388,6 +412,7 @@
     var c = $('#clean'); if (c) c.addEventListener('click', function () { api('api_admin_cleanup', { p_days: 7 }).then(function (r) { toast('Удалено файлов: ' + (r.deleted || 0)); }).catch(fail); });
   }
   function adminUsers(body) {
+    body.innerHTML = '<div class="muted" style="padding:10px">Загрузка…</div>';
     api('api_admin_users').then(function (r) {
       if (!r.ok) { body.innerHTML = '<div class="alert err">' + esc(r.error) + '</div>'; return; }
       var rows = r.users.map(function (u) { return { 'Логин': u.username, 'Имя': u.display_name, 'Роль': u.role, 'Активен': u.active ? 'да' : 'нет', 'Пароль задан': u.has_password ? 'да' : 'нет', 'Последний вход': u.last_login ? fmtDate(u.last_login) : '—' }; });
@@ -409,7 +434,11 @@
           if (x.ok) { toast('Готово.'); adminUsers(body); } else toast(x.error, true);
         }).catch(fail);
       });
-    }).catch(fail);
+    }).catch(function (e) { adminErr(body, e); });
+  }
+  function adminErr(body, e) {
+    body.innerHTML = '<div class="alert err">Не удалось загрузить: ' + esc(e.message || '') +
+      '<div class="small muted" style="margin-top:6px">Если здесь «Could not find the function…», выполните pages_patch.sql в Supabase ещё раз.</div></div>';
   }
   function adminQueue(body) {
     api('api_admin_queue').then(function (r) {
@@ -418,7 +447,7 @@
         return '<div class="row between" style="margin-bottom:8px">' + statusChip(j.status) + '<span><b>' + esc(j.owner) + '</b> · ' + esc(fmtDate(j.created_at)) + ' · строк: ' + (j.total_items || '—') + ' · ' + parseInt(j.progress || 0, 10) + '%</span><button class="btn sm" data-cx="' + esc(j.id) + '">Отменить</button></div>';
       }).join('') : '<div class="alert info">Очередь пуста.</div>');
       $$('[data-cx]', body).forEach(function (b) { b.addEventListener('click', function () { api('api_cancel_job', { p_job_id: b.getAttribute('data-cx') }).then(function () { adminQueue(body); }).catch(fail); }); });
-    }).catch(fail);
+    }).catch(function (e) { adminErr(body, e); });
   }
   function adminDb(body) {
     api('api_admin_stats').then(function (r) {
@@ -428,11 +457,17 @@
       body.innerHTML = '<div class="sp"></div>' + tableHtml(['Тип', 'Статус', 'Всего', 'Со ссылкой'], st) + '<div class="sp"></div><h5>Книги на ручную проверку (последние 100)</h5>' +
         (rv.length ? tableHtml(['ASTA', 'Тип', 'Название', 'Пометка'], rv, 240) : '<div class="muted">Пока нет.</div>') +
         '<div class="muted small" style="margin-top:10px">Ежемесячная загрузка новой выгрузки Яндекса выполняется локально скриптом import_export.py.</div>';
-    }).catch(fail);
+    }).catch(function (e) { adminErr(body, e); });
   }
 
   /* ---------- запуск ---------- */
+  function injectFixes() {
+    var st = document.createElement('style');
+    st.textContent = '.cols2>*,.cols2e>*,.grid-search>*,.card{min-width:0}.twrap{max-width:100%}.page{overflow-x:hidden}';
+    document.head.appendChild(st);
+  }
   function boot() {
+    injectFixes();
     setTheme(ls('pt_theme') === 'light' ? 'light' : 'dark');
     if (!CFG.SUPABASE_URL || CFG.SUPABASE_URL.indexOf('ВАШ') >= 0) {
       $('#app').innerHTML = '<div class="login"><div class="card"><h4>Сайт не настроен</h4><p class="muted">Заполните SUPABASE_URL и ANON_KEY в файле config.js.</p></div></div>'; return;
