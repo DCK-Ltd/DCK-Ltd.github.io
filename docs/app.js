@@ -92,7 +92,7 @@
   }
   function renderLogin(msg) {
     $('#app').innerHTML =
-      '<div class="login"><div class="brand">' + logo() + '<div><div class="t">Parser Tarser</div><div class="s">Данные по каталогу на Яндекс Книгах</div></div></div>' +
+      '<div class="login"><div class="brand">' + logo() + '<div><div class="t">Parser Tarser</div><div class="s">Лучший сбор данных в мире!</div></div></div>' +
       '<form class="card" id="loginForm"><h4>Вход</h4>' +
       '<div class="field"><label class="f">Логин</label><input type="text" id="lg" autocomplete="username" autofocus></div>' +
       '<div class="field"><label class="f">Пароль</label><input type="password" id="pw" autocomplete="current-password"></div>' +
